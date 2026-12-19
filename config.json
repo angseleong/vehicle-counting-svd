@@ -1,0 +1,8 @@
+{
+  "data_dir": "data/highway",
+  "results_dir": "results",
+  "svd_size": [160, 120],
+  "ranks": [1, 3, 10, 30],
+  "e1_count": 30,
+  "preview_frame": 300
+}
