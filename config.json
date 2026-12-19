@@ -1,8 +1,30 @@
 {
   "data_dir": "data/highway",
   "results_dir": "results",
-  "svd_size": [160, 120],
-  "ranks": [1, 3, 10, 30],
+  "svd_size": [
+    160,
+    120
+  ],
+  "ranks": [
+    1,
+    3,
+    10,
+    30
+  ],
   "e1_count": 30,
-  "preview_frame": 300
+  "preview_frame": 300,
+  "chosen_k": 1,
+  "threshold": 25,
+  "min_area": 150,
+  "max_distance": 40,
+  "max_missing": 5,
+  "line_y": 115,
+  "tuning_preview_frames": [
+    140,
+    220,
+    255,
+    265,
+    300,
+    345
+  ]
 }

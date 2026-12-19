@@ -14,16 +14,46 @@
       1700
     ]
   },
-  "svd_seconds": 1.3150491669948678,
+  "svd_seconds": 1.2421595420164522,
   "e1": {
     "max_relative_error_top10": 8.235323206614574e-16,
     "max_orthogonality_error_top10": 9.883053268494188e-15,
-    "numpy_svd_seconds": 2.8933315410104115,
+    "numpy_svd_seconds": 2.4967977500054985,
     "energy_at_ranks": {
       "1": 0.9640763521305303,
       "3": 0.9679010947022978,
       "10": 0.9750361142746816,
       "30": 0.9848481414692404
     }
+  },
+  "tuning": {
+    "tuning_count": 5,
+    "events": [
+      {
+        "frame": 133,
+        "track_id": 1,
+        "x": 132.0
+      },
+      {
+        "frame": 254,
+        "track_id": 5,
+        "x": 206.5
+      },
+      {
+        "frame": 266,
+        "track_id": 7,
+        "x": 130.3
+      },
+      {
+        "frame": 345,
+        "track_id": 11,
+        "x": 140.5
+      },
+      {
+        "frame": 418,
+        "track_id": 12,
+        "x": 134.9
+      }
+    ]
   }
 }
