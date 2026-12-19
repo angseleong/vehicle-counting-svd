@@ -1,4 +1,4 @@
-data/
+data/highway/
 __pycache__/
 .pytest_cache/
 *.pyc

@@ -6,6 +6,7 @@ Usage:
 
 import argparse
 import csv
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -14,6 +15,7 @@ import numpy as np
 
 from src import data, figures
 from src.detection import clean_mask, difference_mask, find_blobs
+from src.evaluation import match_counts, pixel_metrics
 from src.tracking import CentroidTracker, LineCounter
 from src.svd_background import (
     energy,
@@ -105,16 +107,76 @@ def tuning_preview(A, B, full, cfg, small_shape, out):
     return {"tuning_count": len(events), "events": events}
 
 
+def evaluate(name, A, B, cfg, ev, out):
+    """Run the pipeline on the evaluation frames and score it.
+
+    Args:
+        name: Method label, used for the counts CSV.
+        ev: Dict with ids, small_shape, size, gts (list) and manual (list).
+
+    Returns:
+        (scores, masks, assigned, events).
+    """
+    t0 = time.perf_counter()
+    masks, assigned, events = count_vehicles(A, B, cfg, ev["ids"], ev["small_shape"], ev["size"])
+    seconds = time.perf_counter() - t0
+    with open(out / "counts" / f"{name}.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["frame", "track_id", "x"])
+        w.writeheader()
+        w.writerows(events)
+    count = match_counts([(e["frame"], e["x"]) for e in events], ev["manual"])
+    scores = {"pixel": pixel_metrics((masks[i] for i in ev["ids"]), ev["gts"]),
+              "count": count, "pipeline_seconds_per_frame": seconds / len(ev["ids"])}
+    return scores, masks, assigned, events
+
+
+def brightness_gain(n, amplitude, period):
+    """g_j = 1 + a sin(2 pi j / period) for frame numbers j = 1..n."""
+    j = np.arange(1, n + 1)
+    return 1 + amplitude * np.sin(2 * np.pi * j / period)
+
+
+def backgrounds(A, U, cfg):
+    """Mean, median and SVD (chosen k) backgrounds, with build time."""
+    out = {}
+    for name, fn in [("mean", mean_background), ("median", median_background),
+                     (f"svd_k{cfg['chosen_k']}", lambda M: lowrank_background(M, U, cfg["chosen_k"]))]:
+        t0 = time.perf_counter()
+        out[name] = (fn(A), time.perf_counter() - t0)
+    return out
+
+
+def failure_cases(name, full, masks, assigned, events, ev, cfg, out):
+    """Save an annotated frame and mask for every count error of one method."""
+    fdir = out / "failures"
+    fdir.mkdir(exist_ok=True)
+    m = match_counts([(e["frame"], e["x"]) for e in events], ev["manual"])
+    hit_p = {i for i, _ in m["matched"]}
+    hit_m = {j for _, j in m["matched"]}
+    cases = [("fp", e["frame"], e["x"]) for i, e in enumerate(events) if i not in hit_p]
+    cases += [("fn", f, x) for j, (f, x) in enumerate(ev["manual"]) if j not in hit_m]
+    done = np.searchsorted([e["frame"] for e in events], ev["ids"], side="right")
+    first = ev["ids"][0]
+    for kind, f, x in sorted(cases, key=lambda c: c[1]):
+        img = figures.draw_tracking(full[f - 1], assigned[f], cfg["line_y"], done[f - first])
+        figures.image_grid([img[:, :, ::-1], masks[f].astype(np.uint8) * 255],
+                           [f"{kind.upper()} frame {f}, x={x:.0f}", f"Mask {f}"],
+                           fdir / f"{name}_{kind}_{f}.png", cols=2)
+    return [{"type": k, "frame": f, "x": round(x, 1)} for k, f, x in sorted(cases, key=lambda c: c[1])]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="config.json")
     cfg = json.loads(Path(parser.parse_args().config).read_text())
     out = Path(cfg["results_dir"])
-    out.mkdir(parents=True, exist_ok=True)
+    (out / "counts").mkdir(parents=True, exist_ok=True)
 
     root = cfg["data_dir"]
     first, last = data.load_temporal_roi(root)
-    frames = data.load_frames(root, cfg["svd_size"])
+    full = data.load_frames(root)
+    frames = data.resize_frames(full, cfg["svd_size"])
+    small_shape = frames.shape[1:]
     dataset = {
         "frames": int(len(frames)),
         "original_size": list(data.frame_size(root)),
@@ -128,16 +190,106 @@ def main():
     U, sigma, _ = svd_via_eigh(A)
     svd_time = time.perf_counter() - t0
 
-    summary = {"dataset": dataset, "svd_seconds": svd_time}
+    summary = {"dataset": dataset, "frozen_settings": {k: cfg[k] for k in (
+        "chosen_k", "threshold", "min_area", "max_distance", "max_missing", "line_y")}}
     summary["e1"] = e1_singular_values(A, U, sigma, cfg, out)
-    background_preview(A, U, cfg, frames.shape[1:], out)
+    background_preview(A, U, cfg, small_shape, out)
 
-    full = data.load_frames(root)
     B = lowrank_background(A, U, cfg["chosen_k"])
-    summary["tuning"] = tuning_preview(A, B, full, cfg, frames.shape[1:], out)
+    summary["tuning"] = tuning_preview(A, B, full, cfg, small_shape, out)
 
+    # tanpa tanda hitungan program, buat manual count
+    figures.slit_scan_plot(full[first - 1:last, cfg["line_y"], :], first, out / "slit_scan.png")
+
+    ids = list(range(first, last + 1))
+    manual = data.load_manual_count(cfg["manual_count"])
+    if not manual:
+        print("manual_count.csv kosong: evaluasi dilewati")
+        (out / "summary.json").write_text(json.dumps(summary, indent=2))
+        return
+    ev = {"ids": ids, "small_shape": small_shape, "size": (full.shape[2], full.shape[1]),
+          "gts": [data.load_groundtruth(root, f) for f in ids], "manual": manual}
+    summary["manual_count"] = {"vehicles": len(manual), "sha256": hashlib.sha256(
+        Path(cfg["manual_count"]).read_bytes()).hexdigest()}
+    chosen = f"svd_k{cfg['chosen_k']}"
+    fig_f = cfg["figure_frame"]
+
+    # E2: rank
+    e2, fig3 = {}, []
+    for k in cfg["ranks"]:
+        Bk = lowrank_background(A, U, k)
+        e2[f"svd_k{k}"], masks, assigned, events = evaluate(f"svd_k{k}", A, Bk, cfg, ev, out)
+        e2[f"svd_k{k}"]["energy"] = energy(sigma, k)
+        if k in (1, 10):
+            fig3 += [Bk[:, fig_f - 1].reshape(small_shape).clip(0, 255),
+                     masks[fig_f].astype(np.uint8) * 255]
+        if k == cfg["chosen_k"]:
+            summary["e5_failures"] = failure_cases(chosen, full, masks, assigned, events,
+                                                   ev, cfg, out)
+            done = lambda f: sum(e["frame"] <= f for e in events)  # noqa: E731
+            imgs, labels = [], []
+            for f in cfg["failure_figure_frames"]:
+                img = figures.draw_tracking(full[f - 1], assigned[f], cfg["line_y"], done(f))
+                imgs += [img[:, :, ::-1], masks[f].astype(np.uint8) * 255]
+                labels += [f"({chr(97 + len(imgs) // 2 - 1)}) Frame {f}", f"Mask {f}"]
+            figures.image_grid(imgs, labels, out / "fig_failures.png", cols=2)
+            img = figures.draw_tracking(full[fig_f - 1], assigned[fig_f], cfg["line_y"], done(fig_f))
+            figures.image_grid([img[:, :, ::-1]], [f"Frame {fig_f}"], out / "fig_tracking.png", cols=1)
+    summary["e2"] = e2
+    figures.image_grid([full[fig_f - 1]] + fig3,
+                       [f"Frame {fig_f}", "Background k=1", "Mask k=1", "Background k=10", "Mask k=10"],
+                       out / "fig_rank_masks.png", cols=5)
+
+    # E3: baselines, normal light
+    e3 = {}
+    for name, (Bm, build) in backgrounds(A, U, cfg).items():
+        e3[name] = e2[name] if name == chosen else evaluate(name, A, Bm, cfg, ev, out)[0]
+        e3[name]["background_seconds"] = build
+    summary["e3"] = e3
+
+    # E4: synthetic brightness change, same frames otherwise
+    g = brightness_gain(len(full), cfg["brightness_amplitude"], cfg["brightness_period"])
+    full4 = np.stack([np.clip(f * gj, 0, 255).astype(np.uint8) for f, gj in zip(full, g)])
+    A4 = video_matrix(data.resize_frames(full4, cfg["svd_size"]))
+    U4, sigma4, _ = svd_via_eigh(A4)
+    e4, fig4 = {"energy_k1": energy(sigma4, 1)}, []
+    bf = cfg["brightness_figure_frame"]
+    for name, (Bm, _) in backgrounds(A4, U4, cfg).items():
+        e4[name], masks, _, _ = evaluate(f"brightness_{name}", A4, Bm, cfg, ev, out)
+        if name in ("median", chosen):
+            fig4.append(masks[bf].astype(np.uint8) * 255)
+    summary["e4"] = e4
+    gt_bf = (ev["gts"][bf - first] == 255).astype(np.uint8) * 255
+    figures.image_grid([full4[bf - 1], gt_bf] + fig4,
+                       [f"Frame {bf} (gain {g[bf - 1]:.2f})", "Ground truth", "Median mask",
+                        f"SVD k={cfg['chosen_k']} mask"], out / "fig_brightness_masks.png", cols=4)
+
+    # E6: runtime
+    summary["e6"] = {"svd_eigh_seconds": svd_time, "svd_eigh_seconds_per_frame": svd_time / len(frames),
+                     "background_seconds": e3[chosen]["background_seconds"],
+                     "pipeline_seconds_per_frame": e2[chosen]["pipeline_seconds_per_frame"]}
+
+    write_table(summary, out / "metrics_table.csv")
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
-    print(json.dumps(summary, indent=2))
+    with open(out / "metrics_table.csv") as f:
+        print(f.read())
+
+
+def write_table(summary, path):
+    """One row per method and lighting condition, for Table VII."""
+    rows = [("normal", n, s) for n, s in summary["e2"].items()]
+    rows += [("normal", n, s) for n, s in summary["e3"].items() if n not in summary["e2"]]
+    rows += [("brightness", n, s) for n, s in summary["e4"].items() if isinstance(s, dict)]
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["condition", "method", "pixel_precision", "pixel_recall", "pixel_f1",
+                    "program_count", "manual_count", "count_tp", "count_fp", "count_fn",
+                    "count_precision", "count_recall", "count_f1", "count_relative_error"])
+        for cond, name, s in rows:
+            p, c = s["pixel"], s["count"]
+            w.writerow([cond, name] + [f"{p[k]:.4f}" for k in ("precision", "recall", "f1")]
+                       + [c[k] for k in ("program", "manual", "tp", "fp", "fn")]
+                       + [f"{c[k]:.4f}" for k in ("precision", "recall", "f1", "relative_error")])
 
 
 if __name__ == "__main__":

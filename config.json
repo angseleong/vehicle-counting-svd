@@ -26,5 +26,15 @@
     265,
     300,
     345
+  ],
+  "manual_count": "data/manual_count.csv",
+  "brightness_amplitude": 0.3,
+  "brightness_period": 250,
+  "figure_frame": 850,
+  "brightness_figure_frame": 1188,
+  "failure_figure_frames": [
+    768,
+    860,
+    1648
   ]
 }

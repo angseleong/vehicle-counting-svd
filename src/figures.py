@@ -32,7 +32,7 @@ def image_grid(images, titles, path, cols=4):
         ax.axis("off")
     for ax, img, title in zip(axes.flat, images, titles):
         ax.imshow(img, cmap="gray", vmin=0, vmax=255)
-        ax.set_title(title, y=-0.2, fontsize=8)
+        ax.set_title(title, fontsize=8)
     fig.tight_layout()
     fig.savefig(path, dpi=300)
     plt.close(fig)
@@ -86,8 +86,12 @@ def slit_scan_plot(rows, first_frame, path, events=(), chunk=250):
         for e in events:
             if f0 <= e["frame"] <= f1:
                 ax.plot(e["x"], e["frame"], "x", color="red", markersize=6, mew=1.5)
-        ax.set_yticks(range(f0 - f0 % 10 + 10, f1 + 1, 10), minor=True)
-        ax.grid(True, which="minor", axis="y", linewidth=0.2, color="cyan")
+        ax.set_yticks(range(f0 - f0 % 25 + 25, f1 + 1, 25))
+        ax.set_yticks(range(f0 - f0 % 5 + 5, f1 + 1, 5), minor=True)
+        ax.grid(True, which="minor", axis="y", linewidth=0.15, color="cyan")
+        ax.grid(True, which="major", axis="y", linewidth=0.5, color="yellow")
+        ax.set_xticks(range(0, rows.shape[1] + 1, 80))
+        ax.set_xticks(range(0, rows.shape[1] + 1, 40), minor=True)
         ax.set_xlabel("x (pixel)")
         ax.set_ylabel("Frame")
     fig.tight_layout()

@@ -38,10 +38,21 @@ def load_frames(root, size=None):
         img = cv2.imread(str(Path(root, "input", f"in{i:06d}.jpg")), cv2.IMREAD_GRAYSCALE)
         if img is None:
             raise FileNotFoundError(f"Missing frame {i} in {root}")
-        if size is not None:
-            img = cv2.resize(img, tuple(size), interpolation=cv2.INTER_AREA)
         frames.append(img)
-    return np.stack(frames)
+    frames = np.stack(frames)
+    return frames if size is None else resize_frames(frames, size)
+
+
+def resize_frames(frames, size):
+    """Resize (n, h, w) frames to size=(width, height) with area interpolation."""
+    return np.stack([cv2.resize(f, tuple(size), interpolation=cv2.INTER_AREA) for f in frames])
+
+
+def load_manual_count(path):
+    """Manual count as a list of (frame, x)."""
+    with open(path) as f:
+        next(f)
+        return [(int(r[1]), float(r[2])) for r in (line.strip().split(",") for line in f) if r[0]]
 
 
 def load_groundtruth(root, frame):
