@@ -102,9 +102,17 @@ def tuning_preview(A, B, full, cfg, small_shape, out):
         images += [img[:, :, ::-1], masks[f].astype(np.uint8) * 255]
         titles += [f"Frame {f}", f"Mask {f}"]
     figures.image_grid(images, titles, tdir / "tuning_frames.png", cols=4)
+    sweep = []
+    for ly in cfg["line_sweep"]:
+        _, _, ev_ly = count_vehicles(A, B, dict(cfg, line_y=ly), ids, small_shape, size)
+        sweep.append({"line_y": ly, "tuning_count": len(ev_ly)})
+    with open(tdir / "line_sweep.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["line_y", "tuning_count"])
+        w.writeheader()
+        w.writerows(sweep)
     figures.slit_scan_plot(full[: first_eval - 1, cfg["line_y"], :], 1,
                            tdir / "slit_scan_tuning.png", events)
-    return {"tuning_count": len(events), "events": events}
+    return {"tuning_count": len(events), "events": events, "line_sweep": sweep}
 
 
 def evaluate(name, A, B, cfg, ev, out):
@@ -165,6 +173,101 @@ def failure_cases(name, full, masks, assigned, events, ev, cfg, out):
     return [{"type": k, "frame": f, "x": round(x, 1)} for k, f, x in sorted(cases, key=lambda c: c[1])]
 
 
+WORKED_A = np.array([[100, 100, 100, 100], [50, 50, 200, 50], [80, 80, 80, 80]], dtype=np.float64)
+
+
+def worked_example(threshold=40):
+    """The 3x4 example used in the paper (rows = pixels, columns = frames)."""
+    U, sigma, _ = svd_via_eigh(WORKED_A)
+    B1 = lowrank_background(WORKED_A, U, 1)
+    D = np.abs(WORKED_A - B1)
+    fg = [[int(i), int(j)] for i, j in zip(*np.nonzero(D > threshold))]
+    return {"A": WORKED_A.tolist(), "G": (WORKED_A.T @ WORKED_A).tolist(),
+            "sigma": sigma.tolist(), "E1": energy(sigma, 1), "u1": U[:, 0].tolist(),
+            "B1": B1.tolist(), "D": D.tolist(), "threshold": threshold, "foreground": fg}
+
+
+WORDS = {1: "One", 3: "Three", 10: "Ten", 30: "Thirty"}
+
+
+def macro_name(cond, method):
+    if method.startswith("svd_k"):
+        method = "SvdK" + WORDS[int(method[5:])]
+    return ("N" if cond == "normal" else "B") + method[0].upper() + method[1:]
+
+
+def write_paper_numbers(summary, cfg, path):
+    """LaTeX macros for every number the paper quotes, so the text cannot drift from results."""
+    d, e1, e6, we = summary["dataset"], summary["e1"], summary["e6"], summary["worked_example"]
+    first, last = d["evaluation_range"]
+    m = {
+        "NFrames": d["frames"], "FrameW": d["original_size"][0], "FrameH": d["original_size"][1],
+        "SvdW": d["svd_size"][0], "SvdH": d["svd_size"][1], "NPix": d["svd_size"][0] * d["svd_size"][1],
+        "EvalFirst": first, "EvalLast": last, "NEval": last - first + 1, "NTune": first - 1,
+        "SigmaOne": f"{e1['sigma_top'][0]:,.0f}", "SigmaTwo": f"{e1['sigma_top'][1]:,.0f}",
+        "SigmaRatio": f"{e1['sigma_top'][0] / e1['sigma_top'][1]:.1f}",
+        "SvdRelErr": f"{e1['max_relative_error_top10']:.1e}",
+        "OrthErr": f"{e1['max_orthogonality_error_top10']:.1e}",
+        "ManualCount": summary["manual_count"]["vehicles"],
+        "SvdSeconds": f"{e6['svd_eigh_seconds']:.2f}", "NumpySvdSeconds": f"{e1['numpy_svd_seconds']:.2f}",
+        "SvdMsPerFrame": f"{1000 * e6['svd_eigh_seconds_per_frame']:.2f}",
+        "BackgroundSeconds": f"{e6['background_seconds']:.3f}",
+        "PipelineMsPerFrame": f"{1000 * e6['pipeline_seconds_per_frame']:.2f}",
+        "TotalMsPerFrame": f"{1000 * (e6['svd_eigh_seconds_per_frame'] + e6['pipeline_seconds_per_frame']):.2f}",
+        "BAmp": cfg["brightness_amplitude"], "BPeriod": cfg["brightness_period"],
+        "BFigFrame": cfg["brightness_figure_frame"], "BFigGain": f"{summary['brightness_figure_gain']:.2f}",
+        "BEnergyOne": f"{100 * summary['e4']['energy_k1']:.2f}",
+        "FigFrame": cfg["figure_frame"], "TuneCount": summary["tuning"]["tuning_count"],
+        "WeSigmaOne": f"{we['sigma'][0]:.2f}", "WeSigmaTwo": f"{we['sigma'][1]:.2f}",
+        "WeEOne": f"{we['E1']:.4f}", "WeT": we["threshold"],
+        "WeDiff": f"{we['D'][we['foreground'][0][0]][we['foreground'][0][1]]:.1f}",
+    }
+    def bmat(M, fmt):
+        return "\\begin{bmatrix}" + " \\\\ ".join(" & ".join(fmt.format(x) for x in r) for r in M) + "\\end{bmatrix}"
+
+    m["WeAMatrix"] = bmat(we["A"], "{:.0f}")
+    m["WeGMatrix"] = bmat(we["G"], "{:.0f}")
+    m["WeBMatrix"] = bmat(we["B1"], "{:.1f}")
+    m["WeDMatrix"] = bmat(we["D"], "{:.1f}")
+    m["WeUOne"] = bmat([[x] for x in np.abs(we["u1"])], "{:.3f}")  # tanda u1 bebas
+    m["WeLambdaOne"] = f"{we['sigma'][0] ** 2:,.0f}"
+    m["WeLambdaTwo"] = f"{we['sigma'][1] ** 2:,.0f}"
+    for k, v in e1["energy_at_ranks"].items():
+        m["Energy" + WORDS[int(k)]] = f"{100 * v:.2f}"
+    for k in ("chosen_k", "threshold", "min_area", "max_distance", "max_missing", "line_y"):
+        m["P" + "".join(w.capitalize() for w in k.split("_"))] = cfg[k]
+    for row in summary["tuning"]["line_sweep"]:
+        m["Sweep" + str(row["line_y"]).translate(str.maketrans("0123456789", "ABCDEFGHIJ"))] = row["tuning_count"]
+    for cond, key in (("normal", "e2"), ("normal", "e3"), ("brightness", "e4")):
+        for name, sc in summary[key].items():
+            if not isinstance(sc, dict):
+                continue
+            n, p, c = macro_name(cond, name), sc["pixel"], sc["count"]
+            m.update({n + "PixP": f"{p['precision']:.3f}", n + "PixR": f"{p['recall']:.3f}",
+                      n + "PixF": f"{p['f1']:.3f}", n + "Prog": c["program"], n + "TP": c["tp"],
+                      n + "FP": c["fp"], n + "FN": c["fn"], n + "CntP": f"{c['precision']:.3f}",
+                      n + "CntR": f"{c['recall']:.3f}", n + "CntF": f"{c['f1']:.3f}",
+                      n + "RelErr": f"{100 * c['relative_error']:.1f}"})
+    lines = ["% generated by run_experiments.py, do not edit"]
+    lines += [f"\\newcommand{{\\{k}}}{{{v}}}" for k, v in m.items()]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def write_latex_table(summary, cfg, path):
+    """Table VII rows as LaTeX."""
+    label = {"mean": "Mean", "median": "Median"}
+    rows = [("Normal", n, s) for n, s in summary["e2"].items()]
+    rows += [("Normal", n, s) for n, s in summary["e3"].items() if n not in summary["e2"]]
+    rows += [("Changed", n, s) for n, s in summary["e4"].items() if isinstance(s, dict)]
+    out = []
+    for cond, n, s in rows:
+        name = label.get(n, f"SVD $k={n[5:]}$")
+        p, c = s["pixel"], s["count"]
+        out.append(f"{cond} & {name} & {p['precision']:.3f} & {p['recall']:.3f} & {p['f1']:.3f} & "
+                   f"{c['program']} & {c['tp']} & {c['fp']} & {c['fn']} & {c['f1']:.3f} \\\\")
+    path.write_text("\n".join(out) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="config.json")
@@ -193,6 +296,8 @@ def main():
     summary = {"dataset": dataset, "frozen_settings": {k: cfg[k] for k in (
         "chosen_k", "threshold", "min_area", "max_distance", "max_missing", "line_y")}}
     summary["e1"] = e1_singular_values(A, U, sigma, cfg, out)
+    summary["e1"]["sigma_top"] = sigma[:10].tolist()
+    summary["worked_example"] = worked_example()
     background_preview(A, U, cfg, small_shape, out)
 
     B = lowrank_background(A, U, cfg["chosen_k"])
@@ -259,6 +364,7 @@ def main():
         if name in ("median", chosen):
             fig4.append(masks[bf].astype(np.uint8) * 255)
     summary["e4"] = e4
+    summary["brightness_figure_gain"] = float(g[bf - 1])
     gt_bf = (ev["gts"][bf - first] == 255).astype(np.uint8) * 255
     figures.image_grid([full4[bf - 1], gt_bf] + fig4,
                        [f"Frame {bf} (gain {g[bf - 1]:.2f})", "Ground truth", "Median mask",
@@ -270,6 +376,8 @@ def main():
                      "pipeline_seconds_per_frame": e2[chosen]["pipeline_seconds_per_frame"]}
 
     write_table(summary, out / "metrics_table.csv")
+    write_paper_numbers(summary, cfg, out / "paper_numbers.tex")
+    write_latex_table(summary, cfg, out / "table_metrics.tex")
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     with open(out / "metrics_table.csv") as f:
         print(f.read())
