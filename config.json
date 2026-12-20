@@ -43,5 +43,16 @@
     130,
     145,
     160
-  ]
+  ],
+  "lane_loops": {
+    "band_half": 2,
+    "smooth": 15,
+    "min_peak": 0.3,
+    "min_sep": 30,
+    "loop_frac": 0.5,
+    "on": 0.5,
+    "off": 0.2,
+    "min_on": 2,
+    "min_off": 2
+  }
 }

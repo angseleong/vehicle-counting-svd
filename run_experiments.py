@@ -16,6 +16,7 @@ import numpy as np
 from src import data, figures
 from src.detection import clean_mask, difference_mask, find_blobs
 from src.evaluation import match_counts, pixel_metrics
+from src.lanes import lane_count, line_band
 from src.tracking import CentroidTracker, LineCounter
 from src.svd_background import (
     energy,
@@ -136,6 +137,27 @@ def evaluate(name, A, B, cfg, ev, out):
     scores = {"pixel": pixel_metrics((masks[i] for i in ev["ids"]), ev["gts"]),
               "count": count, "pipeline_seconds_per_frame": seconds / len(ev["ids"])}
     return scores, masks, assigned, events
+
+
+def save_events(path, events):
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(events[0]) if events else ["frame", "x"])
+        w.writeheader()
+        w.writerows(events)
+
+
+def e7_lane_loops(A, B, full, cfg, ev, out):
+    """E7: lane loops vs blob crossings on highway."""
+    lc = cfg["lane_loops"]
+    ids = range(1, len(full) + 1)
+    masks, _, _ = count_vehicles(A, B, cfg, ids, ev["small_shape"], ev["size"])
+    band = np.stack([line_band(masks[f], cfg["line_y"], lc["band_half"]) for f in ids])
+    loops, events = lane_count(band, lc)  # lajur dari semua frame, tanpa label
+    events = [e for e in events if ev["ids"][0] <= e["frame"] <= ev["ids"][-1]]
+    save_events(out / "counts" / "lane_loops.csv", events)
+    res = {"highway": {"loops": [list(map(int, l)) for l in loops],
+                       "count": match_counts([(e["frame"], e["x"]) for e in events], ev["manual"])}}
+    return res
 
 
 def brightness_gain(n, amplitude, period):
@@ -294,7 +316,7 @@ def main():
     svd_time = time.perf_counter() - t0
 
     summary = {"dataset": dataset, "frozen_settings": {k: cfg[k] for k in (
-        "chosen_k", "threshold", "min_area", "max_distance", "max_missing", "line_y")}}
+        "chosen_k", "threshold", "min_area", "max_distance", "max_missing", "line_y", "lane_loops")}}
     summary["e1"] = e1_singular_values(A, U, sigma, cfg, out)
     summary["e1"]["sigma_top"] = sigma[:10].tolist()
     summary["worked_example"] = worked_example()
@@ -369,6 +391,9 @@ def main():
     figures.image_grid([full4[bf - 1], gt_bf] + fig4,
                        [f"Frame {bf} (gain {g[bf - 1]:.2f})", "Ground truth", "Median mask",
                         f"SVD k={cfg['chosen_k']} mask"], out / "fig_brightness_masks.png", cols=4)
+
+    # E7: lane loops
+    summary["e7"] = e7_lane_loops(A, lowrank_background(A, U, cfg["chosen_k"]), full, cfg, ev, out)
 
     # E6: runtime
     summary["e6"] = {"svd_eigh_seconds": svd_time, "svd_eigh_seconds_per_frame": svd_time / len(frames),

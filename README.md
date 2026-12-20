@@ -37,6 +37,7 @@ python -m pytest -q
 | `src/svd_background.py` | Video matrix, SVD via `eigh(AᵀA)`, rank-k / mean / median backgrounds |
 | `src/detection.py` | Difference mask, opening and closing, connected components |
 | `src/tracking.py` | Greedy centroid tracker and line counter |
+| `src/lanes.py` | Lane loops: one virtual loop per lane on the counting line |
 | `src/evaluation.py` | Pixel precision/recall/F1 and count matching |
 | `src/figures.py` | Plots and images for the paper |
 | `data/manual_count.csv` | Manual count of the evaluation frames (frame, x) |
