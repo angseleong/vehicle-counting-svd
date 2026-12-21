@@ -54,5 +54,23 @@
     "off": 0.2,
     "min_on": 2,
     "min_off": 2
-  }
+  },
+  "extra_videos": [
+    {
+      "name": "fluidHighway",
+      "data_dir": "data/fluidHighway",
+      "line": 0.6,
+      "manual_count": "data/manual_count_fluidHighway.csv",
+      "eval_range": [
+        400,
+        881
+      ]
+    },
+    {
+      "name": "traffic",
+      "data_dir": "data/traffic",
+      "line": 0.5,
+      "manual_count": "data/manual_count_traffic.csv"
+    }
+  ]
 }

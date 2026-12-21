@@ -17,6 +17,15 @@ def frame_size(root):
     return w, h
 
 
+WORK_WIDTH = 320  # min_area dan max_distance di-tune di lebar 320
+
+
+def work_size(root):
+    """(width, height) the pipeline works at: 320 wide, same aspect, even height."""
+    w, h = frame_size(root)
+    return WORK_WIDTH, round(WORK_WIDTH * h / w / 2) * 2
+
+
 def load_temporal_roi(root):
     """(first, last) evaluation frame, 1-based and inclusive."""
     first, last = Path(root, "temporalROI.txt").read_text().split()
@@ -55,9 +64,9 @@ def load_manual_count(path):
         return [(int(r[1]), float(r[2])) for r in (line.strip().split(",") for line in f) if r[0]]
 
 
-def load_groundtruth(root, frame):
-    """Ground-truth mask of one frame (labels 0, 50, 85, 170, 255)."""
+def load_groundtruth(root, frame, size=None):
+    """Ground-truth mask of one frame (labels 0, 50, 85, 170, 255), resized nearest to size."""
     gt = cv2.imread(str(Path(root, "groundtruth", f"gt{frame:06d}.png")), cv2.IMREAD_GRAYSCALE)
     if gt is None:
         raise FileNotFoundError(f"Missing ground truth {frame} in {root}")
-    return gt
+    return gt if size is None else cv2.resize(gt, tuple(size), interpolation=cv2.INTER_NEAREST)

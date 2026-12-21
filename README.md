@@ -18,6 +18,8 @@ data/highway/groundtruth/gt000001.png
 data/highway/temporalROI.txt
 ```
 
+Two more videos are optional: `nightVideos/fluidHighway` and `cameraJitter/traffic`, in `data/fluidHighway/` and `data/traffic/` with the same layout. Without them E8 is skipped.
+
 ## Run
 
 ```bash
@@ -40,10 +42,20 @@ python -m pytest -q
 | `src/lanes.py` | Lane loops: one virtual loop per lane on the counting line |
 | `src/evaluation.py` | Pixel precision/recall/F1 and count matching |
 | `src/figures.py` | Plots and images for the paper |
-| `data/manual_count.csv` | Manual count of the evaluation frames (frame, x) |
+| `data/manual_count*.csv` | Manual counts of the evaluation frames (frame, x), one per video |
 | `label_slit_scan.py` | Click tool used to make the manual count |
 | `results/` | All outputs of `run_experiments.py` |
 
 ## Results (evaluation frames 470 to 1700, 23 vehicles)
 
 See `results/metrics_table.csv`. The rank-1 background reaches a pixel F1 of 0.860 and counts 17 of 23 vehicles with no false counts. All missed vehicles come from blobs that merge in dense traffic.
+
+Same frozen settings, count TP/FP/FN (see `results/table_videos.tex`):
+
+| Video | Vehicles | Tracker, SVD k=1 | Tracker, median | Lane loops |
+|---|---|---|---|---|
+| highway | 23 | 17/0/6 | 22/0/1 | 21/1/2 |
+| fluidHighway (night, frames 400-881) | 21 | 17/1/4 | 18/1/3 | 18/7/3 |
+| traffic (camera jitter) | 18 | 11/23/7 | 15/13/3 | 0/0/18 |
+
+Camera jitter breaks the low-rank background: most false counts sit on the shaking guardrail.

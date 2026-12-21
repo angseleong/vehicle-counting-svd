@@ -2,6 +2,7 @@
 
 Usage:
     python label_slit_scan.py --config config.json
+    python label_slit_scan.py --video fluidHighway     (a video from extra_videos)
 
 Controls:
     left click   add a vehicle at (x, frame)
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import cv2
 import matplotlib.pyplot as plt
+import numpy as np
 
 from src import data
 
@@ -45,12 +47,33 @@ def save_rows(path, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="config.json")
-    cfg = json.loads(Path(parser.parse_args().config).read_text())
-    root, line_y = cfg["data_dir"], cfg["line_y"]
-    out = Path(root).parent / "manual_count.csv"
+    parser.add_argument("--video", help="name of a video in extra_videos")
+    args = parser.parse_args()
+    cfg = json.loads(Path(args.config).read_text())
+    if args.video:
+        v = next(v for v in cfg["extra_videos"] if v["name"] == args.video)
+        root, size = v["data_dir"], data.work_size(v["data_dir"])
+        line_y, out = round(v["line"] * size[1]), Path(v["manual_count"])
+        full = data.load_frames(root, size)
+    else:
+        root, line_y = cfg["data_dir"], cfg["line_y"]
+        out = Path(root).parent / "manual_count.csv"
+        full = data.load_frames(root)
     first, last = data.load_temporal_roi(root)
-    full = data.load_frames(root)
+    if args.video and "eval_range" in v:
+        first, last = v["eval_range"]  # GT CDnet nggak dirilis untuk sisa frame
     rows = load_rows(out)
+    strip = full[first - 1:last, line_y, :].astype(float)
+    if args.video:
+        # malam/gelap: kontras ditarik, piksel ground truth CDnet (255) diwarnai merah
+        lo, hi = np.percentile(strip, [1, 99])
+        g = np.clip((strip - lo) / max(hi - lo, 1), 0, 1)
+        gt = np.stack([data.load_groundtruth(root, f, (full.shape[2], full.shape[1]))[line_y]
+                       for f in range(first, last + 1)]) == 255
+        strip = np.dstack([g, g, g])
+        strip[gt] = 0.5 * strip[gt] + [0.5, 0, 0]
+    else:
+        strip = strip / 255
 
     starts = list(range(first, last + 1, PANEL))
     state = {"panel": 0}
@@ -60,7 +83,7 @@ def main():
         ax.clear()
         f0 = starts[state["panel"]]
         f1 = min(f0 + PANEL - 1, last)
-        ax.imshow(full[f0 - 1:f1, line_y, :], cmap="gray", vmin=0, vmax=255, aspect="auto",
+        ax.imshow(strip[f0 - first:f1 - first + 1], cmap="gray", vmin=0, vmax=1, aspect="auto",
                   extent=(0, full.shape[2], f1 + 0.5, f0 - 0.5), interpolation="nearest")
         for fr, x, _ in rows:
             if f0 <= fr <= f1:
@@ -92,10 +115,11 @@ def main():
                 draw()
         elif e.key == "f" and e.inaxes is ax and e.ydata is not None:
             fr = int(round(e.ydata))
-            img = cv2.cvtColor(full[fr - 1], cv2.COLOR_GRAY2RGB)
-            cv2.line(img, (0, line_y), (img.shape[1] - 1, line_y), (255, 0, 0), 1)
-            f2, a2 = plt.subplots(figsize=(6, 4.5))
-            a2.imshow(img)
+            img = cv2.imread(str(Path(root, "input", f"in{fr:06d}.jpg")))[:, :, ::-1].copy()
+            y = round(line_y * img.shape[0] / full.shape[1])
+            cv2.line(img, (0, y), (img.shape[1] - 1, y), (255, 0, 0), 2)
+            f2, a2 = plt.subplots(figsize=(9, 6))
+            a2.imshow(img, extent=(0, full.shape[2], full.shape[1], 0))
             a2.set_title(f"Frame {fr}  (garis merah = garis hitung)")
             f2.show()
 
